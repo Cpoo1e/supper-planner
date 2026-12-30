@@ -1,9 +1,9 @@
-export const units = ['each','g','kg','ml','litres','tsp','tbsp','tin','pack']
+export const units = ['each','g','kg','ml','litres','tsp','tbsp','tin','pack','cup','oz','lb']
 export const pictures = ['pasta','curry','tacos','salmon','ramen','pizza','basil','tomato','groceries']
 export const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
 export const clean = text => text.trim().replace(/\s+/g, ' ')
 export const key = text => clean(text).toLowerCase()
-export const empty = () => ({meals: [], plans: {}, cupboards: [], checked: {}})
+export const empty = () => ({meals: [], plans: {}, sides: {}, cupboards: [], checked: {}})
 
 export function shift(date, days) {
   const result = new Date(date)
@@ -34,30 +34,30 @@ export function amountText({amount, unit}) {
   if (unit === 'g' && value >= 1000) return value / 1000 + ' kg'
   if (unit === 'ml' && value >= 1000) return value / 1000 + ' L'
   if (unit === 'litres') return value + ' L'
-  const plural = ['pack','tin'].includes(unit) && value > 1 ? 's' : ''
+  const plural = ['pack','tin','cup'].includes(unit) && value > 1 ? 's' : ''
   return `${value} ${unit}${plural}`
 }
 
 export function shopping(book, week) {
   const totals = new Map()
-  function add(item, field) {
+  function add(item) {
     const scale = ['kg','litres'].includes(item.unit) ? 1000 : 1
     const unit = ({kg:'g', litres:'ml'})[item.unit] || item.unit
     const id = JSON.stringify([key(item.name), unit])
-    if (!totals.has(id)) totals.set(id, {name: item.name, unit, needed: 0, stocked: 0})
-    totals.get(id)[field] += item.amount * scale
+    if (!totals.has(id)) totals.set(id, {name: item.name, unit, amount: 0})
+    totals.get(id).amount += item.amount * scale
   }
-  for (const id of book.plans[week] || []) {
+  const plan = book.plans[week] || []
+  for (const [day,id] of plan.entries()) {
     const meal = book.meals.find(m => m.id === id)
-    for (const item of meal?.items || []) add(item, 'needed')
+    if (!meal) continue
+    meal.items.forEach(add)
+    book.sides[week]?.[day]?.forEach(add)
   }
-  for (const item of book.cupboards) add(item, 'stocked')
   const list = []
   for (const [id, total] of totals) {
-    const amount = total.needed - total.stocked
-    if (amount <= total.needed * 1e-12) continue
-    const token = id + ':' + amount.toPrecision(10)
-    list.push({...total, amount, token, done: book.checked[week]?.includes(token) || false})
+    const token = id + ':' + total.amount.toPrecision(10)
+    list.push({...total, token, done: book.checked[week]?.includes(token) || false})
   }
   return list.sort((a,b) => a.name.localeCompare(b.name))
 }
@@ -108,13 +108,25 @@ export function readBook(text) {
   result.meals = data.meals.map(m => {
     require(typeof m.id === 'string' && m.id && !ids.has(m.id) && Array.isArray(m.items) && m.items.length)
     ids.add(m.id)
-    return {id:m.id, name:name(m.name), art:pictures.includes(m.art) ? m.art : 'basil', items:m.items.map(item)}
+    const meal = {id:m.id, name:name(m.name), art:pictures.includes(m.art) ? m.art : 'basil', items:m.items.map(item)}
+    if (typeof m.source === 'string' && m.source.startsWith('https://')) {
+      const url = new URL(m.source)
+      require(!url.username && !url.password)
+      meal.source = url.href
+    }
+    return meal
   })
+  // Retain previous stock records for backup compatibility only.
   result.cupboards = (data.cupboards ?? []).map(item)
   for (const [week, plan] of Object.entries(data.plans)) {
     require(/^\d{4}-\d{2}-\d{2}$/.test(week) && Array.isArray(plan) && plan.length === 7)
     require(plan.every(id => id === null || ids.has(id)))
     result.plans[week] = plan
+    for (const [day, sides] of Object.entries(data.sides?.[week] || {})) {
+      require(/^[0-6]$/.test(day) && plan[day] && Array.isArray(sides))
+      result.sides[week] ??= {}
+      result.sides[week][day] = sides.map(item)
+    }
     const checks = data.checked?.[week]
     if (Array.isArray(checks)) result.checked[week] = checks.filter(x => typeof x === 'string')
   }
