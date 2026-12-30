@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fbfaf5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Supper">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Supper · Meal planner</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="preload" href="assets/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap top">
+      <button class="brand" data-act="home"><img src="assets/tomato.webp" alt="">Supper</button>
+      <nav aria-label="Planner"></nav>
+      <button class="settings round" data-act="settings" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#settings"/></svg></button>
+    </div>
+  </header>
+  <main class="wrap"><p>Opening your planner…</p></main>
+  <dialog aria-labelledby="sheet-title"></dialog>
+  <div role="status" id="notice" hidden></div>
+</body>
+</html>

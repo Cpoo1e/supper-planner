@@ -1,0 +1,10 @@
+{
+  "always_run_in_app": true,
+  "icon": {
+    "color": "teal",
+    "glyph": "utensils"
+  },
+  "name": "Transfer to Supper",
+  "script": "const files = FileManager.local()\nconst path = files.joinPath(files.documentsDirectory(), \"meal-planner-v1.json\")\nif (files.fileExists(path)) {\n  const data = files.readString(path)\n  JSON.parse(data)\n  await DocumentPicker.exportString(data, \"meal-planner.json\")\n} else {\n  const alert = new Alert()\n  alert.title = \"No saved meals found\"\n  alert.message = \"Run this on the iPhone where you used Meal Planner.\"\n  alert.addAction(\"Close\")\n  await alert.presentAlert()\n}\nScript.complete()",
+  "share_sheet_inputs": []
+}

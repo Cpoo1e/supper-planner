@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "Supper · Meal Planner",
+  "short_name": "Supper",
+  "description": "Plan dinners and shop for the week.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#fbfaf5",
+  "background_color": "#fbfaf5",
+  "icons": [
+    {"src":"assets/icon-192.png","type":"image/png","sizes":"192x192"},
+    {"src":"assets/icon-512.png","type":"image/png","sizes":"512x512"}
+  ]
+}
