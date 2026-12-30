@@ -353,7 +353,8 @@ function settings() {
     ${option('export','Save a backup','download')}
     ${option('import','Import meals & plans','upload')}
     ${option('reset',book.starter?'Start with an empty planner':'Reset planner','trash-2',true)}
-    <p class="foot" id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</p>`)
+    <p class="foot">Supper v3 · <span id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</span></p>
+    <p class="foot"><a href="./update.html">Check for updates</a></p>`)
 }
 
 function exportData() {
@@ -496,7 +497,16 @@ try {
   main.innerHTML = '<p>Unable to open the planner. Check that local storage is enabled and reload.</p>'
 }
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+  const workers = navigator.serviceWorker
+  if (workers.controller) {
+    // Keep in-progress edits intact when a newer release takes over.
+    function refresh() {
+      if (dialog.open) dialog.addEventListener('close', refresh, {once:true})
+      else location.reload()
+    }
+    workers.addEventListener('controllerchange', refresh, {once:true})
+  }
+  workers.register('./sw.js', {updateViaCache:'none'}).then(() => workers.ready).then(() => {
     offline = true
     const label = document.querySelector('#offline')
     if (label) label.textContent = 'Ready for offline use'

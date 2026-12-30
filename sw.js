@@ -1,9 +1,9 @@
 // Change the version when publishing a new offline bundle.
 const prefix = 'supper-planner-'
-const cacheName = prefix + 'v2'
+const cacheName = prefix + 'v3'
 const files = [
   './', './index.html', './style.css', './app.js', './planner.js', './recipe.js',
-  './manifest.webmanifest', './Transfer.scriptable',
+  './manifest.webmanifest', './Transfer.scriptable', './update.html', './update.js',
   'assets/icons.svg', 'assets/dm-sans.woff2', 'assets/fraunces.woff2',
   'assets/icon-180.png', 'assets/icon-192.png', 'assets/icon-512.png',
   ...['tomato','groceries','basil','pasta','curry','tacos','ramen','salmon','pizza']
@@ -11,9 +11,12 @@ const files = [
 ]
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache =>
-    cache.addAll(files.map(path => new Request(path, {cache:'reload'})))
-  ))
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName)
+    await cache.addAll(files.map(path => new Request(path, {cache:'reload'})))
+    // Only replace the previous worker once the whole bundle is available.
+    await self.skipWaiting()
+  })())
 })
 
 self.addEventListener('activate', event => {
