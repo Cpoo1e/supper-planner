@@ -142,20 +142,75 @@ function weekPage() {
 }
 
 function shoppingCard(preview) {
+  const extras = book.extras[week()] || []
   const items = shopping(book, week())
-  const left = items.filter(item => !item.done).length
-  const subset = preview ? items.slice(0,6) : items
-  const rows = subset.map((item,i) => `<button role="checkbox" aria-checked="${item.done}" class="check" data-act="tick" data-i="${i}">
-    <span class="box">${icon('check')}</span><span>${escape(item.name)}</span><b>${amountText(item)}</b></button>`).join('')
-  const summary = left ? count(left, 'item') + ' left' : (items.length ? 'All done!' : '')
-  const emptyText = 'Choose a meal in Week to get started.'
+  const total = extras.length + items.length
+  const left = [...extras, ...items].filter(item => !item.done).length
+  const summary = left ? count(left, 'item') + ' left' : (total ? 'All done!' : '')
+  function row(item, i, extra) {
+    const label = escape(item.name)
+    const amount = extra ? escape(item.quantity) : amountText(item)
+    const check = `<button role="checkbox" aria-checked="${item.done}" class="check" data-act="${extra?'tickExtra':'tick'}" data-i="${i}">
+      <span class="box">${icon('check')}</span><span>${label}</span>${amount ? `<b>${amount}</b>` : ''}</button>`
+    if (!extra || preview) return check
+    return `<div class="extra-row">${check}
+      <button class="round" data-act="editExtra" data-i="${i}" aria-label="Edit ${label}">${icon('pencil')}</button></div>`
+  }
+  const groups = !preview && extras.length && items.length
+  const rows = [
+    groups ? '<h3>Other items</h3>' : '',
+    ...extras.slice(0, preview ? 6 : extras.length).map((item,i) => row(item,i,true)),
+    groups ? '<h3>From meals</h3>' : '',
+    ...items.slice(0, preview ? Math.max(0,6-extras.length) : items.length).map((item,i) => row(item,i,false))
+  ].join('')
+  const emptyText = preview ? 'Add a meal or an item to your shopping list.' : 'Add anything you need, like washing-up liquid or bin bags. Planned meals add their ingredients here too.'
   return `<section class="paper ${preview ? 'preview' : 'full'}">
     <div class="paper-head">${art('groceries')}<div><h2>${preview ? 'Shopping list' : 'To buy'}</h2>
-      <small>${summary}</small></div></div>
-    ${items.length ? rows : `<p class="empty">${emptyText}</p>`}
+      <small>${summary}</small></div>${preview ? '' : primary('addExtra','Add item')}</div>
+    ${total ? rows : `<p class="empty">${emptyText}</p>`}
     ${preview ? `<button class="primary wide" data-act="shop">View shopping list ${icon('arrow-right')}</button>`
-      : items.length ? `<button class="text reset" data-act="uncheck" ${items.length === left ? 'disabled' : ''}>Clear ticks</button>` : ''}
+      : total ? `<button class="text reset" data-act="uncheck" ${total === left ? 'disabled' : ''}>Clear ticks</button>` : ''}
     </section>`
+}
+
+function extraEditor(index = -1) {
+  const date = week()
+  const items = book.extras[date] || []
+  const original = items[index]
+  open(original ? 'Edit item' : 'Add item', `<form class="extra-form">
+    <p>Shopping list · ${range()}</p>
+    <label class="field">Item name<input name="item" autocomplete="off" placeholder="e.g. Bin bags" value="${escape(original?.name || '')}"></label>
+    <label class="field">Quantity <span>(optional)</span><input name="quantity" autocomplete="off" placeholder="e.g. 2 rolls" value="${escape(original?.quantity || '')}"></label>
+    <div class="actions">
+      ${original ? round('delete','trash-2','Remove item') : ''}
+      <button class="primary" type="submit">${original ? 'Save changes' : 'Add to list'}</button>
+    </div></form>`)
+  const form = dialog.querySelector('form')
+  const itemName = form.elements.namedItem('item')
+  itemName.focus()
+  form.oninput = () => { dialog.querySelector('.error').textContent = '' }
+  if (original) form.querySelector('[data-act="delete"]').onclick = () => {
+    confirmChange('Remove ' + original.name + '?', 'This removes the item from this week’s shopping list.', 'Remove', () =>
+      change(next => {
+        next.extras[date].splice(index,1)
+        if (!next.extras[date].length) delete next.extras[date]
+      }))
+  }
+  form.onsubmit = event => {
+    event.preventDefault()
+    const name = clean(itemName.value)
+    const quantity = clean(form.elements.quantity.value)
+    if (!name) return error('Enter an item name.')
+    if (items.some((item,i) => i !== index && key(item.name) === key(name))) {
+      return error('Already on your list. Tap the pencil beside the item to change its quantity.')
+    }
+    const done = !!original && original.done && key(original.name) === key(name) && original.quantity === quantity
+    change(next => {
+      const list = next.extras[date] ??= []
+      if (original) list[index] = {name, quantity, done}
+      else list.unshift({name, quantity, done})
+    }, original ? 'Item saved' : 'Added to shopping list')
+  }
 }
 
 function library() {
@@ -348,12 +403,12 @@ function confirmChange(title, text, label, onConfirm) {
 }
 
 function settings() {
-  open('Settings', `<p>Your meals, plans, sides and shopping ticks are stored on this device.</p>
+  open('Settings', `<p>Your meals, plans, sides and shopping lists are stored on this device.</p>
     ${option('install','Add to Home Screen','share')}
     ${option('export','Save a backup','download')}
     ${option('import','Import meals & plans','upload')}
     ${option('reset',book.starter?'Start with an empty planner':'Reset planner','trash-2',true)}
-    <p class="foot">Supper v3 · <span id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</span></p>
+    <p class="foot">Supper v4 · <span id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</span></p>
     <p class="foot"><a href="./update.html">Check for updates</a></p>`)
 }
 
@@ -378,8 +433,9 @@ function importData() {
     try {
       const imported = readBook(await file.text())
       if (!event.target.isConnected || !dialog.open) return
-      const summary = [count(imported.meals.length,'meal'),count(Object.keys(imported.plans).length,'week')]
-      confirmChange('Import this planner?', summary.join(', ') + '. This replaces the planner on this device, including shopping ticks.', 'Import', () => {
+      const weeks = new Set([...Object.keys(imported.plans), ...Object.keys(imported.extras)])
+      const summary = [count(imported.meals.length,'meal'),count(weeks.size,'week')]
+      confirmChange('Import this planner?', summary.join(', ') + '. This replaces the planner on this device, including shopping lists.', 'Import', () => {
         change(next => {
           delete next.starter
           Object.assign(next, imported)
@@ -420,6 +476,15 @@ const actions = {
     entries.lastElementChild.querySelector('input').focus()
   },
   removeIngredient(i, button) { button.closest('.ingredient').remove() },
+  addExtra: () => extraEditor(),
+  editExtra: i => extraEditor(i),
+  tickExtra(i) {
+    change(next => {
+      const item = next.extras[week()][i]
+      item.done = !item.done
+    })
+    main.querySelector(`[data-act="tickExtra"][data-i="${i}"]`)?.focus({preventScroll:true})
+  },
   tick(i) {
     const item = shopping(book,week())[i]
     change(next => {
@@ -430,7 +495,10 @@ const actions = {
     })
     main.querySelector(`[data-act="tick"][data-i="${i}"]`)?.focus({preventScroll:true})
   },
-  uncheck: () => change(next => { delete next.checked[week()] }),
+  uncheck: () => change(next => {
+    delete next.checked[week()]
+    for (const item of next.extras[week()] || []) item.done = false
+  }),
   options() {
     open(range(), option('copy','Copy last week','calendar-plus') + option('clear','Clear this week','trash-2',true))
   },
@@ -446,13 +514,13 @@ const actions = {
       }))
   },
   clear() {
-    confirmChange('Clear this week?', 'Your recipes will stay in the meal library.', 'Clear week', () =>
+    confirmChange('Clear this week?', 'Your saved recipes and manually added shopping items will stay.', 'Clear week', () =>
       change(next => {delete next.plans[week()]; delete next.sides[week()]; delete next.checked[week()]}))
   },
   export: exportData,
   import: importData,
   reset() {
-    confirmChange('Start fresh?', 'This deletes every meal, weekly plan and side on this device. You can save a backup in Settings first.', 'Reset planner', () =>
+    confirmChange('Start fresh?', 'This deletes every meal, plan, side and shopping list on this device. You can save a backup in Settings first.', 'Reset planner', () =>
       change(next => { delete next.starter; Object.assign(next,empty()) }))
   },
   install() {

@@ -1,6 +1,6 @@
 // Change the version when publishing a new offline bundle.
 const prefix = 'supper-planner-'
-const cacheName = prefix + 'v3'
+const cacheName = prefix + 'v4'
 const files = [
   './', './index.html', './style.css', './app.js', './planner.js', './recipe.js',
   './manifest.webmanifest', './Transfer.scriptable', './update.html', './update.js',

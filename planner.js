@@ -3,7 +3,7 @@ export const pictures = ['pasta','curry','tacos','salmon','ramen','pizza','basil
 export const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
 export const clean = text => text.trim().replace(/\s+/g, ' ')
 export const key = text => clean(text).toLowerCase()
-export const empty = () => ({meals: [], plans: {}, sides: {}, cupboards: [], checked: {}})
+export const empty = () => ({meals: [], plans: {}, sides: {}, extras: {}, cupboards: [], checked: {}})
 
 export function shift(date, days) {
   const result = new Date(date)
@@ -118,6 +118,16 @@ export function readBook(text) {
   })
   // Retain previous stock records for backup compatibility only.
   result.cupboards = (data.cupboards ?? []).map(item)
+  // A shopping list can exist even if the week has no planned meals.
+  const extras = data.extras ?? {}
+  require(typeof extras === 'object' && !Array.isArray(extras))
+  for (const [week, items] of Object.entries(extras)) {
+    require(/^\d{4}-\d{2}-\d{2}$/.test(week) && Array.isArray(items))
+    result.extras[week] = items.map(entry => {
+      require(typeof entry.quantity === 'string' && typeof entry.done === 'boolean')
+      return {name:name(entry.name), quantity:clean(entry.quantity), done:entry.done}
+    })
+  }
   for (const [week, plan] of Object.entries(data.plans)) {
     require(/^\d{4}-\d{2}-\d{2}$/.test(week) && Array.isArray(plan) && plan.length === 7)
     require(plan.every(id => id === null || ids.has(id)))
