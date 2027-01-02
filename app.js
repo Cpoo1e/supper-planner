@@ -1,6 +1,7 @@
-import { units, pictures, days, clean, key, empty, shift, monday, stamp, quantity, amountText, shopping, starter, readBook } from './planner.js'
+import { units, pictures, days, clean, key, empty, shift, monday, stamp, quantity, amountText, readableQuantity, shopping, starter, readBook } from './planner.js'
 
 import { fetchRecipe, parseIngredient, recipeLink } from './recipe.js'
+import { sites, searchSite, ranked } from './discover.js'
 
 const main = document.querySelector('main')
 const nav = document.querySelector('nav')
@@ -17,7 +18,8 @@ const icon = name => `<svg class="icon" aria-hidden="true"><use href="assets/ico
 const art = name => `<img class="art" alt="" src="assets/${name}.webp">`
 const round = (action, name, label) => `<button type="button" class="round" data-act="${action}" aria-label="${label}">${icon(name)}</button>`
 const primary = (action, label, symbol='plus') => `<button class="primary" data-act="${action}">${icon(symbol)}${label}</button>`
-const tab = () => Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : 'week'
+const tab = () => location.hash === '#discover' ? 'discover' :
+  Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : 'week'
 const mealAt = index => book.meals.find(meal => meal.id === plan()[index])
 const week = () => stamp(start)
 const plan = () => book.plans[week()] || Array(7).fill(null)
@@ -94,6 +96,8 @@ function open(title, content) {
 }
 
 function close() {
+  previewRequest?.abort()
+  previewRequest = null
   if (dialog.open) dialog.close()
 }
 
@@ -213,6 +217,194 @@ function extraEditor(index = -1) {
   }
 }
 
+const suggestions = [
+  ['Chicken pasta','pasta'], ['Vegetable curry','curry'], ['Salmon','salmon'],
+  ['Tacos','tacos'], ['Noodles','ramen'], ['Pizza','pizza']
+]
+let results = [], failures = [], lastQuery = '', siteChoice = '', visibleCount = 12
+let searchRequest, previewRequest
+
+function mealTabs() {
+  const browsing = tab()==='discover'
+  return `<div class="meal-tabs">
+    <button data-act="meals" aria-pressed="${!browsing}">${icon('cooking-pot')} My meals</button>
+    <button data-act="discover" aria-pressed="${browsing}">${icon('search')} Discover recipes</button>
+  </div>`
+}
+
+function discoverPage() {
+  main.innerHTML = `<div class="page-heading"><div><h1>Discover recipes</h1>
+    <div class="range">Find a new favourite for your week</div></div></div>
+    ${mealTabs()}
+    <form id="find-recipes">
+      <label class="search">${icon('search')}<input type="search" aria-label="Search recipes" name="query" maxlength="100"
+        value="${escape(lastQuery)}" autocomplete="off" placeholder="Search recipes" enterkeyhint="search"></label>
+      <select name="site" aria-label="Recipe site"><option value="">All ${sites.length} sites</option>
+        ${sites.map(site=>`<option value="${site.host}" ${site.host===siteChoice?'selected':''}>${escape(site.name)}</option>`).join('')}
+      </select>
+      <button class="primary" type="submit">Search</button>
+    </form>
+    <div id="results"></div>`
+  const form = main.querySelector('form')
+  form.onsubmit = event => { event.preventDefault(); runSearch(form.elements.query.value) }
+  form.elements.site.onchange = () => {
+    siteChoice = form.elements.site.value
+    if (clean(form.elements.query.value)) runSearch(form.elements.query.value)
+    else resetSearch()
+  }
+  form.elements.query.oninput = () => { if (!form.elements.query.value) resetSearch() }
+  showResults()
+}
+
+function resetSearch() {
+  searchRequest?.abort()
+  searchRequest = null
+  lastQuery = ''
+  results = []
+  failures = []
+  showResults()
+}
+
+async function runSearch(value) {
+  const form = main.querySelector('#find-recipes')
+  const query = clean(value)
+  if (!query) {
+    resetSearch()
+    form.elements.query.focus()
+    return
+  }
+  searchRequest?.abort()
+  const request = searchRequest = new AbortController()
+  const selected = sites.filter(site=>!siteChoice || site.host===siteChoice)
+  form.elements.query.value = query
+  form.elements.query.blur()
+  lastQuery = query
+  visibleCount = 12
+  failures = []
+  results = []
+  const root = main.querySelector('#results')
+  root.innerHTML = `<p class="searching" role="status">Searching ${selected.length===1?escape(selected[0].name):selected.length+' recipe sites'}…</p>`
+  const timeout = setTimeout(()=>request.abort(),12000)
+  const groups = await Promise.allSettled(selected.map(site=>searchSite(site,query,request.signal)))
+  clearTimeout(timeout)
+  if (request !== searchRequest || !root.isConnected) return
+  searchRequest = null
+  groups.forEach((group,i)=>{if (group.status==='rejected') failures.push(selected[i].name)})
+  results = ranked(groups.filter(g=>g.status==='fulfilled').map(g=>g.value), query)
+  showResults()
+}
+
+function showResults() {
+  const root = main.querySelector('#results')
+  if (!lastQuery) {
+    root.innerHTML = `<h2>Ideas for dinner</h2>
+      <div class="grid suggestions">${suggestions.map(([title,picture],i)=>
+        `<button class="card" data-act="suggestion" data-i="${i}">${art(picture)}<strong>${title}</strong></button>`).join('')}</div>
+      <p class="foot">Searches go to the selected sites. Your saved meals stay on this device.</p>`
+    return
+  }
+  const savedLinks = new Set(book.meals.map(m=>m.source))
+  const cards = results.slice(0,visibleCount).map((card,i) => {
+    const saved = savedLinks.has(card.source)
+    return `<button class="card result" data-act="preview" data-i="${i}">
+      ${recipePhoto(card)}
+      <span class="copy"><small>${escape(card.site)}</small><strong>${escape(card.name)}</strong>
+        ${saved ? `<small class="in-library">${icon('check')} Saved</small>` : card.time ? `<small>${escape(card.time)}</small>` : ''}
+      </span>${icon('chevron-right')}</button>`
+  }).join('')
+  const unavailable = failures.length === (siteChoice ? 1 : sites.length)
+  const message = !navigator.onLine ? 'Connect to the internet to search for recipes.' :
+    unavailable ? 'Couldn’t reach the recipe sites. Try again or import a recipe link.' :
+    'No recipes found. Try fewer words or another site.'
+  root.innerHTML = `<p role="status">${results.length ? count(results.length,'recipe')+' for “'+escape(lastQuery)+'”' : message}</p>
+    ${cards ? `<div class="grid results">${cards}</div>` : ''}
+    ${results.length>visibleCount ? `<button class="text more-results" data-act="showMore">Show more ${icon('chevron-down')}</button>` : ''}
+    ${failures.length && !unavailable ? `<p class="foot">Couldn’t reach ${escape(failures.join(', '))}.</p>` : ''}
+    <button class="text more-results" data-act="recipeImport">${icon('download')}Import recipe</button>`
+}
+
+function recipePhoto(card) {
+  return `<span class="recipe-photo">${icon('utensils')}${card.image ?
+    `<img loading="lazy" decoding="async" src="${escape(card.image)}" alt="">` : ''}</span>`
+}
+
+document.addEventListener('error',event=>{
+  if (event.target.matches?.('.recipe-photo img')) event.target.remove()
+},true)
+
+function method(meal) {
+  if (!meal?.steps?.length) return ''
+  const original = meal.originalServings || meal.servings
+  return `<details class="method"><summary>Cooking instructions</summary>
+    ${original ? `<p class="foot">Any quantities in these steps are for the original ${count(original,'serving')}.</p>` : ''}
+    <ol>${meal.steps.map(step=>`<li>${escape(step)}</li>`).join('')}</ol></details>`
+}
+
+function servingControls(servings) {
+  return `<div class="servings"><strong>Servings</strong>
+    ${round('less','minus','Fewer servings')}<output>${servings}</output>${round('more','plus','More servings')}</div>`
+}
+
+function bindServings(root, value, changed) {
+  const less = root.querySelector('[data-act="less"]')
+  const more = root.querySelector('[data-act="more"]')
+  function update(delta) {
+    value += delta
+    root.querySelector('output').textContent = value
+    less.disabled = value <= 1
+    more.disabled = value >= 999
+    if (delta) changed(value)
+  }
+  less.onclick = () => update(-1)
+  more.onclick = () => update(1)
+  update(0)
+}
+
+const scaled = (amount, to, from) => Number((amount * to / from).toPrecision(10))
+
+async function previewRecipe(card) {
+  const index = book.meals.findIndex(m=>m.source===card.source)
+  if (index!==-1) return editor({index})
+  const link = `<a class="text source" href="${escape(card.source)}" target="_blank" rel="noopener noreferrer">${escape(card.site)} ${icon('arrow-right')}</a>`
+  if (!card.recipe) {
+    open(card.name, `${link}<p role="status">Loading recipe…</p>`)
+    const loading = dialog.querySelector('[role=status]')
+    const request = previewRequest = new AbortController()
+    const timeout = setTimeout(()=>request.abort(),12000)
+    try {
+      card.recipe = await fetchRecipe(card.source,request.signal)
+    } catch {
+      if (request===previewRequest && loading.isConnected && dialog.open) {
+        open(card.name, `${link}<p>Couldn’t read this recipe. Open the original and paste the ingredients to save it.</p>
+          <button class="primary wide" id="paste">Paste ingredients</button>`)
+        dialog.querySelector('#paste').onclick = () => recipeImport(card.source)
+      }
+      return
+    } finally {
+      clearTimeout(timeout)
+    }
+    if (request!==previewRequest || !loading.isConnected || !dialog.open) return
+  }
+  const recipe = card.recipe
+  const draft = {...recipe,originalServings:recipe.servings}
+  open(recipe.name, `<div class="recipe-view">${recipePhoto(card)}${link}
+    ${recipe.servings ? servingControls(recipe.servings) : ''}
+    <h3>Ingredients</h3><ul></ul>${method(recipe)}
+    <div class="actions"><button class="primary" id="review">Review &amp; add to my meals ${icon('arrow-right')}</button></div></div>`)
+  function renderItems() {
+    dialog.querySelector('ul').innerHTML = draft.items.map(item =>
+      `<li><span>${escape(item.name)}</span><b>${amountText(item)}</b></li>`).join('')
+  }
+  if (recipe.servings) bindServings(dialog,recipe.servings,value=>{
+    draft.servings = value
+    draft.items = recipe.items.map(item=>item.unit==='as needed'?item:
+      {...item,amount:scaled(item.amount,value,recipe.servings)})
+    renderItems()
+  })
+  renderItems()
+  dialog.querySelector('#review').onclick = () => editor({recipe:draft})
+}
+
 function library() {
   const cards = book.meals.map((meal,i) => {
     const caption = meal.items.map(item => item.name).join(', ')
@@ -223,6 +415,7 @@ function library() {
   return `<div class="page-heading">
     <div><h1>Meal library</h1><div class="range">${count(book.meals.length, 'saved meal')}</div></div>
     ${primary('newMeal','Add meal')}</div>
+    ${mealTabs()}
     <div class="library-tools">
       ${book.meals.length ? `<label class="search">${icon('search')}<input type="search" aria-label="Search" placeholder="Search meals or ingredients"></label>` : ''}
       <button class="text" data-act="recipeImport">${icon('download')}Import recipe</button>
@@ -239,10 +432,16 @@ function render() {
       `<a href="#${id}">${icon(symbol)}${label}</a>`).join('')
   }
   for (const link of nav.children) {
-    if (link.hash === '#' + page) link.setAttribute('aria-current', 'page')
+    if (link.hash === '#' + (page === 'discover' ? 'meals' : page)) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
-  if (page === 'week') main.innerHTML = weekPage()
+  if (searchRequest) {
+    searchRequest.abort()
+    searchRequest = null
+    lastQuery = ''
+  }
+  if (page === 'discover') discoverPage()
+  else if (page === 'week') main.innerHTML = weekPage()
   else if (page === 'shop') main.innerHTML = `<div class="list-page">${weekHeading('Shopping list')}${shoppingCard(false)}</div>`
   else main.innerHTML = library()
 }
@@ -273,7 +472,7 @@ function assign(next, index, id) {
 function ingredientRow(item = {}) {
   return `<div class="ingredient">
     <input aria-label="Ingredient name" autocomplete="off" placeholder="Ingredient" list="known" value="${escape(item.name || '')}">
-    <input aria-label="Quantity" placeholder="Qty" value="${item.amount || ''}">
+    <input aria-label="Quantity" placeholder="Qty" ${item.unit==='as needed'?'disabled':''} value="${item.unit==='as needed'||!item.amount?'':readableQuantity(item.amount)}">
     <select aria-label="Unit">${units.map(u=>`<option ${u===item.unit?'selected':''}>${u}</option>`).join('')}</select>
     ${round('removeIngredient','minus','Remove ingredient')}
   </div>`
@@ -294,10 +493,12 @@ function editor({index = -1, day = null, sideDay = null, recipe = null} = {}) {
   const items = sides ? book.sides[week()]?.[sideDay] : meal?.items
   const rows = items?.length ? items : [{}]
   const mealFields = sides ? `<p>${escape(mealAt(sideDay).name)} · ${date(shift(start,sideDay),{day:'numeric',month:'short'})}</p>` :
-    `${recipe ? '<p>Check the ingredients and fill in any missing quantities before saving.</p>' : ''}
+    `${recipe ? '<p>Check the quantities before saving. Items marked “as needed” stay on the list without a fixed amount.</p>' : ''}
     ${meal?.source ? `<a class="text source" href="${escape(meal.source)}" target="_blank" rel="noopener noreferrer">Open original recipe ${icon('arrow-right')}</a>` : ''}
     <label class="field">Meal name<input id="name" value="${escape(meal?.name || '')}" placeholder="e.g. Mushroom risotto"></label>
     <div class="art-choice">${pictures.slice(0,8).map(p=>`<label><input type="radio" name="art" aria-label="${p}" value="${p}" ${p===(meal?.art || 'basil')?'checked':''}>${art(p)}</label>`).join('')}</div>
+    ${meal?.servings ? servingControls(meal.servings) : ''}
+    ${method(meal)}
     <h3>Ingredients</h3>`
   open(title, `<form>
     <datalist id="known">${list}</datalist>
@@ -309,7 +510,27 @@ function editor({index = -1, day = null, sideDay = null, recipe = null} = {}) {
       <button class="primary" type="submit">${sides ? 'Save sides' : day !== null ? 'Save & plan meal' : 'Save meal'}</button>
     </div></form>`)
   const form = dialog.querySelector('form')
-  form.oninput = () => { dialog.querySelector('.error').textContent = '' }
+  let servings = meal?.servings
+  if (servings) bindServings(form, servings, value => {
+    for (const field of form.querySelectorAll('.ingredient input:nth-child(2):enabled')) {
+      const amount = quantity(field.value)
+      if (amount > 0 && Number.isFinite(amount)) {
+        field.dataset.perServing ??= String(amount / servings)
+        field.value = readableQuantity(Number(field.dataset.perServing) * value)
+      }
+    }
+    servings = value
+  })
+  form.onchange = event => {
+    if (!event.target.matches('.ingredient select')) return
+    const qty = event.target.previousElementSibling
+    qty.disabled = event.target.value === 'as needed'
+    if (qty.disabled) qty.value = ''
+  }
+  form.oninput = event => {
+    delete event.target.dataset.perServing
+    dialog.querySelector('.error').textContent = ''
+  }
   const deletion = form.querySelector('[data-act="delete"]')
   if (deletion) deletion.onclick = () => {
     const text = 'This removes the meal from your library and all weekly plans, including its sides.'
@@ -333,11 +554,12 @@ function editor({index = -1, day = null, sideDay = null, recipe = null} = {}) {
     if (!sides && book.meals.some((m,i)=> i!==index && key(m.name)===key(name))) return error('That meal is already saved.')
     for (const row of form.querySelectorAll('.ingredient')) {
       const [field, qty] = row.querySelectorAll('input')
-      const amount = quantity(qty.value)
+      const unit = row.querySelector('select').value
+      const amount = unit === 'as needed' ? 1 : quantity(qty.value)
       if (!clean(field.value) || !(amount > 0) || !Number.isFinite(amount)) {
         return error('Each ingredient needs a name and a positive quantity, like 2 or 1/2.')
       }
-      entries.push({name:clean(field.value),amount,unit:row.querySelector('select').value})
+      entries.push({name:clean(field.value),amount,unit})
     }
     if (sides) {
       return change(next => {
@@ -351,6 +573,11 @@ function editor({index = -1, day = null, sideDay = null, recipe = null} = {}) {
       const id = original?.id || crypto.randomUUID()
       const updated = {id,name,art:form.elements.art.value,items:entries}
       if (meal?.source) updated.source = meal.source
+      if (meal?.steps?.length) updated.steps = meal.steps
+      if (servings) {
+        updated.servings = servings
+        updated.originalServings = meal.originalServings || meal.servings
+      }
       if (original) next.meals[index] = updated
       else next.meals.push(updated)
       if (day !== null) assign(next,day,id)
@@ -358,9 +585,9 @@ function editor({index = -1, day = null, sideDay = null, recipe = null} = {}) {
   }
 }
 
-function recipeImport() {
+function recipeImport(sourceLink = '') {
   open('Import recipe', `<form>
-    <label class="field">Recipe link<input type="url" placeholder="https://…" name="link" autocomplete="off"></label>
+    <label class="field">Recipe link<input type="url" placeholder="https://…" name="link" autocomplete="off" value="${escape(sourceLink)}"></label>
     <p>Some sites block imports. You can also paste the ingredients below, one per line.</p>
     <label class="field">Ingredients<textarea name="lines" rows="5" placeholder="200 g broccoli&#10;2 carrots"></textarea></label>
     <button class="primary wide" type="submit">Review recipe</button>
@@ -408,7 +635,7 @@ function settings() {
     ${option('export','Save a backup','download')}
     ${option('import','Import meals & plans','upload')}
     ${option('reset',book.starter?'Start with an empty planner':'Reset planner','trash-2',true)}
-    <p class="foot">Supper v4 · <span id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</span></p>
+    <p class="foot">Supper v5 · <span id="offline">${offline?'Ready for offline use':'Connect to finish offline setup.'}</span></p>
     <p class="foot"><a href="./update.html">Check for updates</a></p>`)
 }
 
@@ -450,7 +677,12 @@ function importData() {
 
 const actions = {
   home() { start = monday(); go('week') },
-  close, settings, pick, recipeImport,
+  close, settings, pick, recipeImport: () => recipeImport(),
+  meals: () => go('meals'),
+  discover: () => go('discover'),
+  suggestion: i => runSearch(suggestions[i][0]),
+  preview: i => previewRecipe(results[i]),
+  showMore() { visibleCount += 12; showResults() },
   sides: i => editor({sideDay:i}),
   sideMenu: () => editor({sideDay:draftDay}),
   shop: () => go('shop'),
@@ -535,7 +767,7 @@ document.addEventListener('click', event => {
   if (button) actions[button.dataset.act]?.(Number(button.dataset.i), button)
 })
 document.addEventListener('input',event => {
-  if (event.target.type !== 'search') return
+  if (event.target.type !== 'search' || event.target.closest('#find-recipes')) return
   const root = event.target.closest('main, dialog')
   const cards = [...root.querySelectorAll('.card')]
   const query = key(event.target.value)

@@ -1,4 +1,4 @@
-export const units = ['each','g','kg','ml','litres','tsp','tbsp','tin','pack','cup','oz','lb']
+export const units = ['each','g','kg','ml','litres','tsp','tbsp','tin','pack','cup','oz','lb','as needed']
 export const pictures = ['pasta','curry','tacos','salmon','ramen','pizza','basil','tomato','groceries']
 export const days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
 export const clean = text => text.trim().replace(/\s+/g, ' ')
@@ -22,20 +22,32 @@ export function stamp(date) {
 }
 
 export function quantity(value) {
-  const text = clean(value).replace(',', '.').replace('½',' 1/2').replace('¼',' 1/4').replace('¾',' 3/4').trim()
+  const fractions = {'½':'1/2','¼':'1/4','¾':'3/4','⅓':'1/3','⅔':'2/3','⅛':'1/8','⅜':'3/8','⅝':'5/8','⅞':'7/8'}
+  const text = clean(value).replace(',', '.').replace(/[½¼¾⅓⅔⅛⅜⅝⅞]/, f=>' '+fractions[f]).trim()
   const fraction = text.match(/^(?:(\d+)\s+)?(\d+)\/(\d+)$/)
   if (fraction) return Number(fraction[1] || 0) + Number(fraction[2]) / Number(fraction[3])
   return /^\d*(\.\d+)?$/.test(text) ? Number(text) : NaN
 }
 
 export function amountText({amount, unit}) {
-  const value = Number(amount.toPrecision(8))
-  if (unit === 'each') return String(value)
-  if (unit === 'g' && value >= 1000) return value / 1000 + ' kg'
-  if (unit === 'ml' && value >= 1000) return value / 1000 + ' L'
-  if (unit === 'litres') return value + ' L'
-  const plural = ['pack','tin','cup'].includes(unit) && value > 1 ? 's' : ''
-  return `${value} ${unit}${plural}`
+  if (unit === 'as needed') return 'As needed'
+  if (['g','ml'].includes(unit) && amount >= 1000) {
+    unit = unit === 'g' ? 'kg' : 'litres'
+    amount /= 1000
+  }
+  const value = readableQuantity(amount)
+  if (unit === 'each') return value
+  const plural = ['pack','tin','cup'].includes(unit) && amount > 1 ? 's' : ''
+  return `${value} ${unit === 'litres' ? 'L' : unit}${plural}`
+}
+
+export function readableQuantity(amount) {
+  // Keep common thirds readable after a change in serving size.
+  const thirds = Math.round(amount * 3)
+  if (thirds % 3 && Math.abs(amount - thirds / 3) < 1e-7) {
+    return (Math.floor(thirds / 3) || '') + (thirds % 3 === 1 ? '⅓' : '⅔')
+  }
+  return String(Number(amount.toPrecision(8)))
 }
 
 export function shopping(book, week) {
@@ -109,6 +121,9 @@ export function readBook(text) {
     require(typeof m.id === 'string' && m.id && !ids.has(m.id) && Array.isArray(m.items) && m.items.length)
     ids.add(m.id)
     const meal = {id:m.id, name:name(m.name), art:pictures.includes(m.art) ? m.art : 'basil', items:m.items.map(item)}
+    if (Number.isInteger(m.servings) && m.servings > 0) meal.servings = m.servings
+    if (Number.isInteger(m.originalServings) && m.originalServings > 0) meal.originalServings = m.originalServings
+    if (Array.isArray(m.steps)) meal.steps = m.steps.map(name)
     if (typeof m.source === 'string' && m.source.startsWith('https://')) {
       const url = new URL(m.source)
       require(!url.username && !url.password)
